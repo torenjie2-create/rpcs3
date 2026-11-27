@@ -3660,9 +3660,37 @@ error_code cellGemGetState(u32 gem_num, u32 flag, u64 time_parameter, vm::ptr<Ce
 #endif
 		case move_handler::mouse:
 		case move_handler::raw_mouse:
+		{
 			mouse_input_to_pad(gem_num, gem_state->pad.digitalbuttons, gem_state->pad.analog_T);
 			mouse_pos_to_gem_state(gem_num, controller, gem_state);
+
+			// Custom HOTD4 tweak: while the trigger (T) is held, and for a short grace period after releasing it,
+			// report zero linear velocity/acceleration. Otherwise every cursor movement while shooting is seen as a "shake",
+			// which makes games like The House of the Dead 4 reload and interrupt sustained fire.
+			// Moving the mouse without holding T still produces velocity, so shaking off enemies keeps working.
+			static std::array<u64, CELL_GEM_MAX_NUM> s_last_trigger_us{};
+			constexpr u64 trigger_grace_us = 300'000;
+			const u64 now_us = get_system_time();
+
+			if (gem_state->pad.digitalbuttons & CELL_GEM_CTRL_T)
+			{
+				::at32(s_last_trigger_us, gem_num) = now_us;
+			}
+
+			const u64 last_trigger_us = ::at32(s_last_trigger_us, gem_num);
+
+			if (last_trigger_us != 0 && (now_us - last_trigger_us) < trigger_grace_us)
+			{
+				for (u32 i = 0; i < 4; i++)
+				{
+					gem_state->vel[i] = 0.0f;
+					gem_state->accel[i] = 0.0f;
+					gem_state->handle_vel[i] = 0.0f;
+					gem_state->handle_accel[i] = 0.0f;
+				}
+			}
 			break;
+		}
 #ifdef HAVE_LIBEVDEV
 		case move_handler::gun:
 			gun_input_to_pad(gem_num, gem_state->pad.digitalbuttons, gem_state->pad.analog_T);
